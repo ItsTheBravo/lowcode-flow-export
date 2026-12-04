@@ -1,0 +1,585 @@
+{
+ "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+ "contentVersion": "1.0.0.0",
+ "parameters": {
+  "$authentication": {
+   "defaultValue": {},
+   "type": "SecureObject"
+  },
+  "$connections": {
+   "defaultValue": {},
+   "type": "Object"
+  },
+  "site": {
+   "defaultValue": "https://example.sharepoint.com/sites/BI",
+   "type": "String"
+  },
+  "weekly_list": {
+   "defaultValue": "<id of the 'Assistant Usage Weekly' list>",
+   "type": "String"
+  }
+ },
+ "triggers": {
+  "Recurrence": {
+   "type": "Recurrence",
+   "recurrence": {
+    "frequency": "Week",
+    "interval": 1,
+    "timeZone": "GMT Standard Time",
+    "startTime": "2026-12-07T07:00:00",
+    "schedule": {
+     "weekDays": [
+      "Monday"
+     ],
+     "hours": [
+      "7"
+     ],
+     "minutes": [
+      0
+     ]
+    }
+   }
+  }
+ },
+ "actions": {
+  "This_Monday": {
+   "type": "Compose",
+   "runAfter": {},
+   "inputs": "@addDays(startOfDay(convertFromUtc(utcNow(), 'GMT Standard Time')), mul(-1, mod(add(dayOfWeek(convertFromUtc(utcNow(), 'GMT Standard Time')), 6), 7)))"
+  },
+  "Week_start": {
+   "type": "Compose",
+   "runAfter": {
+    "This_Monday": [
+     "Succeeded"
+    ]
+   },
+   "inputs": "@addDays(outputs('This_Monday'), -7)"
+  },
+  "Week_start_utc": {
+   "type": "Compose",
+   "runAfter": {
+    "Week_start": [
+     "Succeeded"
+    ]
+   },
+   "inputs": "@formatDateTime(convertToUtc(outputs('Week_start'), 'GMT Standard Time'), 'yyyy-MM-ddTHH:mm:ssZ')"
+  },
+  "Week_end_utc": {
+   "type": "Compose",
+   "runAfter": {
+    "Week_start_utc": [
+     "Succeeded"
+    ]
+   },
+   "inputs": "@formatDateTime(convertToUtc(outputs('This_Monday'), 'GMT Standard Time'), 'yyyy-MM-ddTHH:mm:ssZ')"
+  },
+  "Count_and_record": {
+   "type": "Scope",
+   "runAfter": {
+    "Week_end_utc": [
+     "Succeeded"
+    ]
+   },
+   "actions": {
+    "Get_asks_Assistant_A": {
+     "type": "OpenApiConnection",
+     "runAfter": {},
+     "inputs": {
+      "host": {
+       "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+       "connectionName": "shared_sharepointonline",
+       "operationId": "GetItems"
+      },
+      "parameters": {
+       "dataset": "@parameters('site')",
+       "table": "<id of the 'Assistant A Asks' list>",
+       "$filter": "OpenedAt ge '@{outputs('Week_start_utc')}' and OpenedAt lt '@{outputs('Week_end_utc')}'",
+       "$top": 5000
+      },
+      "authentication": "@parameters('$authentication')"
+     },
+     "runtimeConfiguration": {
+      "paginationPolicy": {
+       "minimumItemCount": 100000
+      }
+     }
+    },
+    "Questions_Assistant_A": {
+     "type": "Query",
+     "runAfter": {
+      "Get_asks_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_asks_Assistant_A')?['value']",
+      "where": "@contains(createArray('ask', 'agent'), toLower(trim(coalesce(item()?['Source'], ''))))"
+     }
+    },
+    "Straight_Assistant_A": {
+     "type": "Query",
+     "runAfter": {
+      "Questions_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Questions_Assistant_A')",
+      "where": "@contains(createArray('store', 'route', 'scorecard', 'next', 'gaps', 'help'), toLower(trim(coalesce(item()?['Resolved'], ''))))"
+     }
+    },
+    "Not_understood_Assistant_A": {
+     "type": "Query",
+     "runAfter": {
+      "Straight_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Questions_Assistant_A')",
+      "where": "@equals(toLower(trim(coalesce(item()?['Resolved'], ''))), 'none')"
+     }
+    },
+    "Errors_Assistant_A": {
+     "type": "Query",
+     "runAfter": {
+      "Not_understood_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_asks_Assistant_A')?['value']",
+      "where": "@equals(toLower(trim(coalesce(item()?['Resolved'], ''))), 'error')"
+     }
+    },
+    "Briefs_Assistant_A": {
+     "type": "Query",
+     "runAfter": {
+      "Errors_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_asks_Assistant_A')?['value']",
+      "where": "@equals(toLower(trim(coalesce(item()?['Resolved'], ''))), 'store')"
+     }
+    },
+    "Agent_Assistant_A": {
+     "type": "Query",
+     "runAfter": {
+      "Briefs_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_asks_Assistant_A')?['value']",
+      "where": "@equals(toLower(trim(coalesce(item()?['Source'], ''))), 'agent')"
+     }
+    },
+    "Signed_in_Assistant_A": {
+     "type": "Query",
+     "runAfter": {
+      "Agent_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_asks_Assistant_A')?['value']",
+      "where": "@not(empty(toLower(trim(coalesce(item()?['Login'], '')))))"
+     }
+    },
+    "Logins_Assistant_A": {
+     "type": "Select",
+     "runAfter": {
+      "Signed_in_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Signed_in_Assistant_A')",
+      "select": "@toLower(trim(coalesce(item()?['Login'], '')))"
+     }
+    },
+    "Get_outcomes_Assistant_A": {
+     "type": "OpenApiConnection",
+     "runAfter": {
+      "Logins_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "host": {
+       "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+       "connectionName": "shared_sharepointonline",
+       "operationId": "GetItems"
+      },
+      "parameters": {
+       "dataset": "@parameters('site')",
+       "table": "<id of the 'Assistant A Outcomes' list>",
+       "$filter": "LoggedAt ge '@{outputs('Week_start_utc')}' and LoggedAt lt '@{outputs('Week_end_utc')}'",
+       "$top": 5000
+      },
+      "authentication": "@parameters('$authentication')"
+     },
+     "runtimeConfiguration": {
+      "paginationPolicy": {
+       "minimumItemCount": 100000
+      }
+     }
+    },
+    "Logged_Assistant_A": {
+     "type": "Query",
+     "runAfter": {
+      "Get_outcomes_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_outcomes_Assistant_A')?['value']",
+      "where": "@not(contains(createArray('', 'looks wrong'), toLower(trim(coalesce(item()?['Outcome'], '')))))"
+     }
+    },
+    "Looks_wrong_Assistant_A": {
+     "type": "Query",
+     "runAfter": {
+      "Logged_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_outcomes_Assistant_A')?['value']",
+      "where": "@equals(toLower(trim(coalesce(item()?['Outcome'], ''))), 'looks wrong')"
+     }
+    },
+    "Figures_Assistant_A": {
+     "type": "Compose",
+     "runAfter": {
+      "Looks_wrong_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "users": "@length(union(body('Logins_Assistant_A'), body('Logins_Assistant_A')))",
+      "briefs_opened": "@length(body('Briefs_Assistant_A'))",
+      "questions_asked": "@length(body('Questions_Assistant_A'))",
+      "answered_straight_away": "@length(body('Straight_Assistant_A'))",
+      "not_understood": "@length(body('Not_understood_Assistant_A'))",
+      "errors": "@length(body('Errors_Assistant_A'))",
+      "looks_wrong_reports": "@length(body('Looks_wrong_Assistant_A'))",
+      "outcomes_logged": "@length(body('Logged_Assistant_A'))",
+      "agent_messages": "@length(body('Agent_Assistant_A'))",
+      "model_cost_eur": 0.0
+     }
+    },
+    "Record_Assistant_A": {
+     "type": "OpenApiConnection",
+     "runAfter": {
+      "Figures_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "host": {
+       "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+       "connectionName": "shared_sharepointonline",
+       "operationId": "PostItem"
+      },
+      "parameters": {
+       "dataset": "@parameters('site')",
+       "table": "@parameters('weekly_list')",
+       "item/Title": "Assistant A, week of @{formatDateTime(outputs('Week_start'), 'yyyy-MM-dd')}",
+       "item/Assistant": "Assistant A",
+       "item/WeekStart": "@{formatDateTime(outputs('Week_start'), 'yyyy-MM-dd')}",
+       "item/Users": "@outputs('Figures_Assistant_A')?['users']",
+       "item/BriefsOpened": "@outputs('Figures_Assistant_A')?['briefs_opened']",
+       "item/QuestionsAsked": "@outputs('Figures_Assistant_A')?['questions_asked']",
+       "item/AnsweredStraightAway": "@outputs('Figures_Assistant_A')?['answered_straight_away']",
+       "item/NotUnderstood": "@outputs('Figures_Assistant_A')?['not_understood']",
+       "item/Errors": "@outputs('Figures_Assistant_A')?['errors']",
+       "item/LooksWrongReports": "@outputs('Figures_Assistant_A')?['looks_wrong_reports']",
+       "item/OutcomesLogged": "@outputs('Figures_Assistant_A')?['outcomes_logged']",
+       "item/AgentMessages": "@outputs('Figures_Assistant_A')?['agent_messages']",
+       "item/ModelCostEUR": "@outputs('Figures_Assistant_A')?['model_cost_eur']"
+      },
+      "authentication": "@parameters('$authentication')"
+     }
+    },
+    "Get_asks_Assistant_B": {
+     "type": "OpenApiConnection",
+     "runAfter": {
+      "Record_Assistant_A": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "host": {
+       "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+       "connectionName": "shared_sharepointonline",
+       "operationId": "GetItems"
+      },
+      "parameters": {
+       "dataset": "@parameters('site')",
+       "table": "<id of the 'Assistant B Asks' list>",
+       "$filter": "OpenedAt ge '@{outputs('Week_start_utc')}' and OpenedAt lt '@{outputs('Week_end_utc')}'",
+       "$top": 5000
+      },
+      "authentication": "@parameters('$authentication')"
+     },
+     "runtimeConfiguration": {
+      "paginationPolicy": {
+       "minimumItemCount": 100000
+      }
+     }
+    },
+    "Questions_Assistant_B": {
+     "type": "Query",
+     "runAfter": {
+      "Get_asks_Assistant_B": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_asks_Assistant_B')?['value']",
+      "where": "@contains(createArray('ask', 'agent'), toLower(trim(coalesce(item()?['Source'], ''))))"
+     }
+    },
+    "Straight_Assistant_B": {
+     "type": "Query",
+     "runAfter": {
+      "Questions_Assistant_B": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Questions_Assistant_B')",
+      "where": "@contains(createArray('store', 'route', 'scorecard', 'next', 'gaps', 'help'), toLower(trim(coalesce(item()?['Resolved'], ''))))"
+     }
+    },
+    "Not_understood_Assistant_B": {
+     "type": "Query",
+     "runAfter": {
+      "Straight_Assistant_B": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Questions_Assistant_B')",
+      "where": "@equals(toLower(trim(coalesce(item()?['Resolved'], ''))), 'none')"
+     }
+    },
+    "Errors_Assistant_B": {
+     "type": "Query",
+     "runAfter": {
+      "Not_understood_Assistant_B": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_asks_Assistant_B')?['value']",
+      "where": "@equals(toLower(trim(coalesce(item()?['Resolved'], ''))), 'error')"
+     }
+    },
+    "Briefs_Assistant_B": {
+     "type": "Query",
+     "runAfter": {
+      "Errors_Assistant_B": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_asks_Assistant_B')?['value']",
+      "where": "@equals(toLower(trim(coalesce(item()?['Resolved'], ''))), 'store')"
+     }
+    },
+    "Agent_Assistant_B": {
+     "type": "Query",
+     "runAfter": {
+      "Briefs_Assistant_B": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_asks_Assistant_B')?['value']",
+      "where": "@equals(toLower(trim(coalesce(item()?['Source'], ''))), 'agent')"
+     }
+    },
+    "Signed_in_Assistant_B": {
+     "type": "Query",
+     "runAfter": {
+      "Agent_Assistant_B": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_asks_Assistant_B')?['value']",
+      "where": "@not(empty(toLower(trim(coalesce(item()?['Login'], '')))))"
+     }
+    },
+    "Logins_Assistant_B": {
+     "type": "Select",
+     "runAfter": {
+      "Signed_in_Assistant_B": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Signed_in_Assistant_B')",
+      "select": "@toLower(trim(coalesce(item()?['Login'], '')))"
+     }
+    },
+    "Get_outcomes_Assistant_B": {
+     "type": "OpenApiConnection",
+     "runAfter": {
+      "Logins_Assistant_B": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "host": {
+       "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+       "connectionName": "shared_sharepointonline",
+       "operationId": "GetItems"
+      },
+      "parameters": {
+       "dataset": "@parameters('site')",
+       "table": "<id of the 'Assistant B Outcomes' list>",
+       "$filter": "LoggedAt ge '@{outputs('Week_start_utc')}' and LoggedAt lt '@{outputs('Week_end_utc')}'",
+       "$top": 5000
+      },
+      "authentication": "@parameters('$authentication')"
+     },
+     "runtimeConfiguration": {
+      "paginationPolicy": {
+       "minimumItemCount": 100000
+      }
+     }
+    },
+    "Logged_Assistant_B": {
+     "type": "Query",
+     "runAfter": {
+      "Get_outcomes_Assistant_B": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_outcomes_Assistant_B')?['value']",
+      "where": "@not(contains(createArray('', 'looks wrong'), toLower(trim(coalesce(item()?['Outcome'], '')))))"
+     }
+    },
+    "Looks_wrong_Assistant_B": {
+     "type": "Query",
+     "runAfter": {
+      "Logged_Assistant_B": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "from": "@body('Get_outcomes_Assistant_B')?['value']",
+      "where": "@equals(toLower(trim(coalesce(item()?['Outcome'], ''))), 'looks wrong')"
+     }
+    },
+    "Figures_Assistant_B": {
+     "type": "Compose",
+     "runAfter": {
+      "Looks_wrong_Assistant_B": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "users": "@length(union(body('Logins_Assistant_B'), body('Logins_Assistant_B')))",
+      "briefs_opened": "@length(body('Briefs_Assistant_B'))",
+      "questions_asked": "@length(body('Questions_Assistant_B'))",
+      "answered_straight_away": "@length(body('Straight_Assistant_B'))",
+      "not_understood": "@length(body('Not_understood_Assistant_B'))",
+      "errors": "@length(body('Errors_Assistant_B'))",
+      "looks_wrong_reports": "@length(body('Looks_wrong_Assistant_B'))",
+      "outcomes_logged": "@length(body('Logged_Assistant_B'))",
+      "agent_messages": "@length(body('Agent_Assistant_B'))",
+      "model_cost_eur": 0.0
+     }
+    },
+    "Record_Assistant_B": {
+     "type": "OpenApiConnection",
+     "runAfter": {
+      "Figures_Assistant_B": [
+       "Succeeded"
+      ]
+     },
+     "inputs": {
+      "host": {
+       "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+       "connectionName": "shared_sharepointonline",
+       "operationId": "PostItem"
+      },
+      "parameters": {
+       "dataset": "@parameters('site')",
+       "table": "@parameters('weekly_list')",
+       "item/Title": "Assistant B, week of @{formatDateTime(outputs('Week_start'), 'yyyy-MM-dd')}",
+       "item/Assistant": "Assistant B",
+       "item/WeekStart": "@{formatDateTime(outputs('Week_start'), 'yyyy-MM-dd')}",
+       "item/Users": "@outputs('Figures_Assistant_B')?['users']",
+       "item/BriefsOpened": "@outputs('Figures_Assistant_B')?['briefs_opened']",
+       "item/QuestionsAsked": "@outputs('Figures_Assistant_B')?['questions_asked']",
+       "item/AnsweredStraightAway": "@outputs('Figures_Assistant_B')?['answered_straight_away']",
+       "item/NotUnderstood": "@outputs('Figures_Assistant_B')?['not_understood']",
+       "item/Errors": "@outputs('Figures_Assistant_B')?['errors']",
+       "item/LooksWrongReports": "@outputs('Figures_Assistant_B')?['looks_wrong_reports']",
+       "item/OutcomesLogged": "@outputs('Figures_Assistant_B')?['outcomes_logged']",
+       "item/AgentMessages": "@outputs('Figures_Assistant_B')?['agent_messages']",
+       "item/ModelCostEUR": "@outputs('Figures_Assistant_B')?['model_cost_eur']"
+      },
+      "authentication": "@parameters('$authentication')"
+     }
+    }
+   }
+  },
+  "Post_summary": {
+   "type": "OpenApiConnection",
+   "runAfter": {
+    "Count_and_record": [
+     "Succeeded"
+    ]
+   },
+   "inputs": {
+    "host": {
+     "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+     "connectionName": "shared_teams",
+     "operationId": "PostMessageToConversation"
+    },
+    "parameters": {
+     "poster": "Flow bot",
+     "location": "Chat with Flow bot",
+     "body/recipient": "owner@example.com",
+     "body/messageBody": "<p><b>Assistant usage, week of @{formatDateTime(outputs('Week_start'), 'd MMM yyyy')}</b> (Monday to Sunday)</p><p><b>Assistant A</b>: @{outputs('Figures_Assistant_A')?['users']} users, @{outputs('Figures_Assistant_A')?['briefs_opened']} briefs opened, @{outputs('Figures_Assistant_A')?['questions_asked']} questions (@{outputs('Figures_Assistant_A')?['answered_straight_away']} answered straight away, @{outputs('Figures_Assistant_A')?['not_understood']} not understood), @{outputs('Figures_Assistant_A')?['errors']} errors, @{outputs('Figures_Assistant_A')?['looks_wrong_reports']} \"looks wrong\" reports, @{outputs('Figures_Assistant_A')?['outcomes_logged']} outcomes logged, @{outputs('Figures_Assistant_A')?['agent_messages']} Teams agent messages.</p><p><b>Assistant B</b>: @{outputs('Figures_Assistant_B')?['users']} users, @{outputs('Figures_Assistant_B')?['briefs_opened']} briefs opened, @{outputs('Figures_Assistant_B')?['questions_asked']} questions (@{outputs('Figures_Assistant_B')?['answered_straight_away']} answered straight away, @{outputs('Figures_Assistant_B')?['not_understood']} not understood), @{outputs('Figures_Assistant_B')?['errors']} errors, @{outputs('Figures_Assistant_B')?['looks_wrong_reports']} \"looks wrong\" reports, @{outputs('Figures_Assistant_B')?['outcomes_logged']} outcomes logged, @{outputs('Figures_Assistant_B')?['agent_messages']} Teams agent messages.</p><p>Model cost: EUR 0 (no language model is called: every reply is written in advance by Python).</p>"
+    },
+    "authentication": "@parameters('$authentication')"
+   }
+  },
+  "Failure_alert": {
+   "type": "OpenApiConnection",
+   "runAfter": {
+    "Count_and_record": [
+     "Failed",
+     "TimedOut"
+    ]
+   },
+   "inputs": {
+    "host": {
+     "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+     "connectionName": "shared_teams",
+     "operationId": "PostMessageToConversation"
+    },
+    "parameters": {
+     "poster": "Flow bot",
+     "location": "Chat with Flow bot",
+     "body/recipient": "owner@example.com",
+     "body/messageBody": "<p><b>Assistant usage weekly failed</b></p><p>No figures were recorded this week. Open the flow's run history to see which step failed.</p>"
+    },
+    "authentication": "@parameters('$authentication')"
+   }
+  }
+ },
+ "outputs": {},
+ "description": "Weekly usage of two assistants from their log lists: aggregates only, counted with the usage report's definitions."
+}
